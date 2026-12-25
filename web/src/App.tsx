@@ -2,12 +2,14 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, fileUrl, SignedOut } from "./api";
 import SignIn from "./components/SignIn";
 import Uploader from "./components/Uploader";
+import BatchList from "./components/BatchList";
 import DesignPanel from "./editor/DesignPanel";
 import { renderDesign, saveBlob, type ImageFormat } from "./editor/exportImage";
 import { Icon } from "./editor/icons";
 import LayersPanel from "./editor/LayersPanel";
 import { canvasPickable, initialState, newId, reducer } from "./editor/store";
 import Workspace, { type Camera, type Tool, type ViewOptions } from "./editor/Workspace";
+import { useBatch } from "./useBatch";
 import type { Job, JobSummary, Layer, Options } from "./types";
 
 const DEFAULT_OPTIONS: Options = {
@@ -141,28 +143,26 @@ export default function App() {
     setJob(null); setError(""); setJobId(id);
   };
 
-  const convert = async (file: File) => {
+  // Cloud: images convert side by side while you keep working. One dropped on its own opens when it
+  // is ready, unless another design is open by then.
+  const docOpen = useRef(false);
+  docOpen.current = !!doc || !!jobId;
+  const batch = useBatch((done, alone) => {
+    refreshJobs();
+    if (alone && !docOpen.current) open(done.job_id);
+  }, () => setSignedOut(true));
+
+  const convert = async (files: File | File[]) => {
+    const list = Array.isArray(files) ? files : [files];
+    if (!list.length) return;
     setError("");
     if (cloud) {
-      setEditingId(null);
-      dispatch({ type: "close" });
-      setJobId(null);
-      const log: string[] = [];
-      const show = (status: Job["status"], error = "") =>
-        setJob({ id: "", status, name: file.name, log: [...log], document: null, error });
-      show("running");
-      try {
-        const done = await api.convertStream(file, options, (line) => { log.push(line); show("running"); });
-        setJob(null);
-        setJobId(done.job_id); // opens it like any saved conversion
-      } catch (e) {
-        show("error", e instanceof Error ? e.message : String(e));
-        if (e instanceof SignedOut) setSignedOut(true);
-      }
+      batch.add(list, options);
+      setTab("files");
       return;
     }
     try {
-      const { job_id } = await api.convert(file, options);
+      const { job_id } = await api.convert(list[0], options);
       open(job_id);
     } catch (e) {
       fail(e);
@@ -359,6 +359,7 @@ export default function App() {
           {tab === "files" && (
             <>
               <Uploader cloud={cloud} options={options} setOptions={setOptions} busy={busy} onConvert={convert} />
+              <BatchList items={batch.items} onRetry={batch.retry} onRemove={batch.remove} />
               <section className="panel">
                 <h3>Recent</h3>
                 {online === false && <p className="muted small">Server offline. Run <code>uv run img-to-figma serve</code></p>}
@@ -381,16 +382,16 @@ export default function App() {
         {error && <div className="toast error" onClick={() => setError("")}>{error}</div>}
         {doc ? (
           <Workspace state={state} dispatch={dispatch} tool={tool} setTool={setTool} cam={cam} setCam={setCam}
-            fitSignal={fitSignal} view={view} editingId={editingId} setEditingId={setEditingId} onDropFile={convert}
+            fitSignal={fitSignal} view={view} editingId={editingId} setEditingId={setEditingId} onDropFiles={convert}
             refit={refit} />
-        ) : jobId || job ? (
+        ) : jobId ? (
           <div className="center-card">
             <h2>{job?.name ?? "…"}</h2>
             <p className="muted">{job?.status === "error" ? "Failed" : busy ? "Converting…" : "Loading…"}</p>
             <pre>{(job?.log ?? []).join("\n") || "Waiting…"}{job?.error ? `\n\nError: ${job.error}` : ""}</pre>
           </div>
         ) : (
-          <EmptyCanvas onFile={convert} />
+          <EmptyCanvas onFiles={convert} converting={batch.items.filter((i) => i.status !== "error").length} />
         )}
       </main>
 
@@ -401,7 +402,7 @@ export default function App() {
   );
 }
 
-function EmptyCanvas({ onFile }: { onFile: (f: File) => void }) {
+function EmptyCanvas({ onFiles, converting }: { onFiles: (f: File[]) => void; converting: number }) {
   const [over, setOver] = useState(false);
   return (
     <div className={`empty-canvas${over ? " over" : ""}`}
@@ -409,12 +410,11 @@ function EmptyCanvas({ onFile }: { onFile: (f: File) => void }) {
       onDragLeave={() => setOver(false)}
       onDrop={(e) => {
         e.preventDefault(); setOver(false);
-        const f = [...e.dataTransfer.files].find((x) => x.type.startsWith("image/"));
-        if (f) onFile(f);
+        onFiles([...e.dataTransfer.files].filter((x) => x.type.startsWith("image/")));
       }}>
       <div>
         <Icon.upload />
-        <h2>Drop an image or screenshot here</h2>
+        <h2>{converting ? `Converting ${converting} image${converting > 1 ? "s" : ""}…` : "Drop an image or screenshot here"}</h2>
         <p className="muted">Or paste with ⌘V, or pick one under <b>Files</b>. Text becomes editable layers, buttons become
           auto-layout frames, the background is cleaned up.</p>
       </div>

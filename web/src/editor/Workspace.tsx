@@ -34,7 +34,7 @@ interface Props {
   view: ViewOptions;
   editingId: string | null;
   setEditingId: (id: string | null) => void;
-  onDropFile: (f: File) => void;
+  onDropFiles: (f: File[]) => void;
   refit: { widths: Record<string, number>; nonce: number } | null; // keep these text layers at these widths
 }
 
@@ -397,8 +397,7 @@ export default function Workspace(p: Props) {
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
-        const f = [...e.dataTransfer.files].find((x) => x.type.startsWith("image/"));
-        if (f) p.onDropFile(f);
+        p.onDropFiles([...e.dataTransfer.files].filter((x) => x.type.startsWith("image/")));
       }}
     >
       <div className="world" style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})` }}>

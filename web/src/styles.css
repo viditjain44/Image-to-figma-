@@ -192,3 +192,14 @@ svg.overlay .marquee { fill: rgb(13 153 255 / .08); stroke: var(--accent); strok
 .signin input { width: 100%; box-sizing: border-box; padding: 9px 10px; font-size: 14px; }
 .signin button { padding: 9px 12px; }
 .signin-error { margin: 0; color: var(--danger, #d92d20); }
+
+/* ---------- several conversions at once (cloud version) ---------- */
+.batch { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.batch li { display: grid; gap: 3px; min-width: 0; }
+.batch b, .batch .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.batch-error { color: var(--danger); overflow-wrap: anywhere; }
+.batch-actions { display: flex; gap: 4px; }
+.batch-bar { height: 2px; border-radius: 1px; background: var(--line); overflow: hidden; }
+.batch-bar.running::after { content: ""; display: block; width: 35%; height: 100%; background: var(--accent); animation: batch 1.4s ease-in-out infinite; }
+@keyframes batch { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { .batch-bar.running::after { width: 100%; animation: none; opacity: .5; } }

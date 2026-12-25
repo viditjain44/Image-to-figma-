@@ -21,6 +21,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from PIL import UnidentifiedImageError
 from starlette.background import BackgroundTask
 
 from . import auth, config, pipeline, storage
@@ -38,6 +39,10 @@ routes = APIRouter(dependencies=[Depends(auth.require)])
 _worker = ThreadPoolExecutor(max_workers=1)
 _jobs: dict[str, dict] = {}
 _lock = threading.Lock()
+# Cloud: one conversion per server, since two would not fit in its memory. Vercel may send several
+# requests to the same server; the extra ones get BUSY and the client tries again, by then elsewhere.
+_slot = threading.Lock()
+BUSY = 429
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 
 
@@ -128,9 +133,16 @@ def convert_stream(image: UploadFile | None = File(None), options: str = Form("{
     if ext not in IMAGE_EXTS:
         raise HTTPException(400, f"Unsupported file type {ext}")
     opts = pipeline.Options.model_validate(json.loads(options or "{}"))
-    data = storage.take_upload(upload_id, chunks) if upload_id else image.file.read() if image else b""
-    if not data:
-        raise HTTPException(400, "No image received")
+    # before take_upload, which deletes the uploaded pieces: a retry still needs them
+    if not _slot.acquire(blocking=False):
+        raise HTTPException(BUSY, "busy")
+    try:
+        data = storage.take_upload(upload_id, chunks) if upload_id else image.file.read() if image else b""
+        if not data:
+            raise HTTPException(400, "No image received")
+    except BaseException:
+        _slot.release()
+        raise
     job_id = pipeline.new_job_id()
     events: queue.Queue[dict | None] = queue.Queue()
 
@@ -147,9 +159,11 @@ def convert_stream(image: UploadFile | None = File(None), options: str = Form("{
             events.put({"document": doc.model_dump()})
         except Exception as e:
             traceback.print_exc()  # Vercel's logs
-            events.put({"error": f"{e.__class__.__name__}: {e}"})
+            unreadable = isinstance(e, UnidentifiedImageError)
+            events.put({"error": "This file isn't a readable image." if unreadable else f"{e.__class__.__name__}: {e}"})
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+            _slot.release()
             events.put(None)
 
     # the Blob credentials belong to this request, so the worker thread needs its context

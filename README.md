@@ -145,6 +145,9 @@ The editor, engine and storage all run in one Vercel project, behind a team pass
   `I2F_LAMA_SIDE=1024` for a slightly sharper background fill.
 - The free plan includes 1 GB of Blob storage and 2,000 uploads / listings a month. A conversion uses
   about 6-12, and each autosave 1.
+- **Several images at once**: drop or choose them together; up to 5 convert side by side and the rest wait.
+  Each server takes one image at a time (two would not fit in its memory). Vercel adds servers under load;
+  an image sent to a busy one tries again every few seconds, so in the worst case they run one by one.
 - Keep the browser tab open while converting: the conversion runs inside that request.
 - Set `I2F_BRAND_NAMES` (comma-separated) to keep other wordmarks in the picture.
 - `cloud/` holds the build script and LaMa's graph; `export_lama.py` made it and is only needed again if

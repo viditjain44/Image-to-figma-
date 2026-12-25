@@ -113,7 +113,16 @@ async function convertInCloud(options) {
     }
     form.append("upload_id", id); form.append("chunks", chunks);
   }
-  const reader = (await call("/convert/stream", { method: "POST", body: form })).body.getReader();
+  let started;
+  for (let tries = 0; !started; tries++) { // a server takes one image at a time: try again when it is busy
+    try { started = await call("/convert/stream", { method: "POST", body: form }); }
+    catch (e) {
+      if (!/^429 /.test(e.message) || tries > 250) throw e;
+      if (!tries) log("Waiting for a free server…");
+      await new Promise((r) => setTimeout(r, 2000 + Math.random() * 3000));
+    }
+  }
+  const reader = started.body.getReader();
   const text = new TextDecoder();
   let rest = "";
   while (true) {

@@ -6,18 +6,21 @@ interface Props {
   options: Options;
   setOptions: (o: Options) => void;
   busy: boolean;
-  onConvert: (file: File) => void;
+  onConvert: (files: File[]) => void;
 }
 
 export default function Uploader({ cloud, options, setOptions, busy, onConvert }: Props) {
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [preview, setPreview] = useState("");
   const [over, setOver] = useState(false);
 
-  const pick = (f?: File | null) => {
-    if (!f || !f.type.startsWith("image/")) return;
-    setFile(f);
-    setPreview((old) => { if (old) URL.revokeObjectURL(old); return URL.createObjectURL(f); });
+  const show = (chosen: File[]) => {
+    setFiles(chosen);
+    setPreview((old) => { if (old) URL.revokeObjectURL(old); return chosen.length ? URL.createObjectURL(chosen[0]) : ""; });
+  };
+  const pick = (list?: FileList | null) => {
+    const images = [...(list ?? [])].filter((f) => f.type.startsWith("image/"));
+    if (images.length) show(cloud ? images : images.slice(0, 1)); // on the Mac: one at a time
   };
 
   const set = <K extends keyof Options>(k: K, v: Options[K]) => setOptions({ ...options, [k]: v });
@@ -28,16 +31,17 @@ export default function Uploader({ cloud, options, setOptions, busy, onConvert }
         className={`drop${over ? " over" : ""}`}
         onDragOver={(e) => { e.preventDefault(); setOver(true); }}
         onDragLeave={() => setOver(false)}
-        onDrop={(e) => { e.preventDefault(); setOver(false); pick(e.dataTransfer.files[0]); }}
+        onDrop={(e) => { e.preventDefault(); setOver(false); pick(e.dataTransfer.files); }}
       >
-        <input type="file" accept="image/*" hidden onChange={(e) => pick(e.target.files?.[0])} />
+        <input type="file" accept="image/*" multiple={cloud} hidden
+          onChange={(e) => { pick(e.target.files); e.target.value = ""; }} />
         {preview ? (
           <>
             <img src={preview} alt="" />
-            <span className="muted">{file?.name}</span>
+            <span className="muted">{files.length > 1 ? `${files.length} images` : files[0]?.name}</span>
           </>
         ) : (
-          <span>Drop an image or click to choose<br /><span className="muted">or paste a screenshot anywhere (⌘V)</span></span>
+          <span>{cloud ? "Drop one or more images, or click to choose" : "Drop an image or click to choose"}<br /><span className="muted">or paste a screenshot anywhere (⌘V)</span></span>
         )}
       </label>
 
@@ -63,8 +67,9 @@ export default function Uploader({ cloud, options, setOptions, busy, onConvert }
         <label>Serif font<input value={options.serif_font} onChange={(e) => set("serif_font", e.target.value)} /></label>
       </div>
 
-      <button className="primary" disabled={!file || busy} onClick={() => file && onConvert(file)}>
-        {busy ? "Converting…" : "Convert"}
+      <button className="primary" disabled={!files.length || busy}
+        onClick={() => { onConvert(files); if (cloud) show([]); }}>
+        {busy ? "Converting…" : files.length > 1 ? `Convert ${files.length} images` : "Convert"}
       </button>
     </section>
   );
