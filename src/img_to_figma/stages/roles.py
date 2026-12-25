@@ -12,6 +12,7 @@ from typing import Literal
 
 from PIL import Image
 
+from .. import config
 from ..engines import llm
 from ..schemas import Shape, TextBlock
 
@@ -97,6 +98,27 @@ def _near_photo_text(blocks: list[TextBlock]) -> None:
                 b.keep_in_background = changed = True
 
 
+def _wordmarks(blocks: list[TextBlock]) -> None:
+    """Without the LLM: brand names, and small text that appears more than once (the same product
+    line on several packs), are packaging print. `_near_photo_text` then pulls in the copy around it."""
+    def key(text: str) -> str:
+        return "".join(c for c in text.lower() if c.isalnum())
+
+    brands = {key(b) for b in config.BRAND_NAMES.split(",") if key(b)}
+    live = [b for b in blocks if not b.keep_in_background]
+    biggest = max((b.font_size for b in live), default=0)
+    seen: dict[str, int] = {}
+    for b in live:
+        for line in b.lines:
+            k = key(line.text)
+            seen[k] = seen.get(k, 0) + 1
+    for b in live:
+        keys = [key(line.text) for line in b.lines]
+        repeated = b.font_size < 0.5 * biggest and any(len(k) >= 4 and seen[k] > 1 for k in keys)
+        if any(k.removesuffix("tm") in brands for k in keys) or repeated:
+            b.keep_in_background = True
+
+
 def _small_copy(path: Path, max_side: int = 768) -> Path:
     im = Image.open(path)
     im.thumbnail((max_side, max_side))
@@ -105,18 +127,20 @@ def _small_copy(path: Path, max_side: int = 768) -> Path:
     return tmp
 
 
-def label(blocks: list[TextBlock], shapes: list[Shape], overlay: Path, use_llm: bool) -> str:
+def label(blocks: list[TextBlock], shapes: list[Shape], overlay: Path, use_llm: bool, is_ui: bool = False) -> str:
     """Fills in roles. Returns '' or a warning."""
     try:
-        return _label(blocks, shapes, overlay, use_llm)
+        return _label(blocks, shapes, overlay, use_llm, is_ui)
     finally:
         _near_photo_text(blocks)
 
 
-def _label(blocks: list[TextBlock], shapes: list[Shape], overlay: Path, use_llm: bool) -> str:
+def _label(blocks: list[TextBlock], shapes: list[Shape], overlay: Path, use_llm: bool, is_ui: bool = False) -> str:
     _heuristic(blocks, shapes)
     live = [b for b in blocks if not b.keep_in_background]
     if not use_llm or not live:
+        if config.CLOUD and not is_ui:
+            _wordmarks(blocks)
         return ""
     image = _small_copy(overlay)
     try:

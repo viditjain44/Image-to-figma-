@@ -10,9 +10,14 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
 from . import config
-from .engines import lama, llm, vision_ocr
+from .engines import lama, llm
 from .schemas import Document
 from .stages import compose, elements, grouping, photos, roles, segment, shapes, text_style
+
+if config.CLOUD:
+    from .engines import cloud_ocr as ocr
+else:
+    from .engines import vision_ocr as ocr
 
 log = logging.getLogger(__name__)
 
@@ -107,7 +112,7 @@ def run(image_path: Path, options: Options | None = None, job_id: str | None = N
     Image.fromarray(img).save(original)
     progress(f"Loaded {W}×{H}")
 
-    lines = vision_ocr.recognize(original, W, H)
+    lines = ocr.recognize(original, W, H)
     step("ocr")
     progress(f"Read {len(lines)} text line(s)")
 
@@ -138,7 +143,7 @@ def run(image_path: Path, options: Options | None = None, job_id: str | None = N
     # The role labels (headline, CTA…) are written for ads; on a UI they mislead, and layers are
     # better named by their text, so the LLM step is skipped there.
     use_llm = opts.use_llm and not flat_ui
-    warn = roles.label(blocks, found, overlay, use_llm)
+    warn = roles.label(blocks, found, overlay, use_llm, flat_ui)
     if warn:
         warnings.append(warn)
         progress(warn)
@@ -220,6 +225,10 @@ def run(image_path: Path, options: Options | None = None, job_id: str | None = N
             progress("No separate subject to cut out (the photo stays as the background)")
         step("cutout")
 
+    if config.CLOUD:
+        from .engines import onnx_cpu
+
+        onnx_cpu.release()
     Image.fromarray(clean).save(out / "background.png")
     Image.fromarray(mask).save(out / "mask.png")
     compose.draw_overlay(img, blocks, found, subject_box).save(overlay)

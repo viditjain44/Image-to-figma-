@@ -2,13 +2,14 @@ import { useState } from "react";
 import type { Options } from "../types";
 
 interface Props {
+  cloud: boolean;
   options: Options;
   setOptions: (o: Options) => void;
   busy: boolean;
   onConvert: (file: File) => void;
 }
 
-export default function Uploader({ options, setOptions, busy, onConvert }: Props) {
+export default function Uploader({ cloud, options, setOptions, busy, onConvert }: Props) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState("");
   const [over, setOver] = useState(false);
@@ -45,10 +46,12 @@ export default function Uploader({ options, setOptions, busy, onConvert }: Props
           <input type="checkbox" checked={options.cutout_subject} onChange={(e) => set("cutout_subject", e.target.checked)} />
           Cut out main subject
         </label>
-        <label className="check">
-          <input type="checkbox" checked={options.use_llm} onChange={(e) => set("use_llm", e.target.checked)} />
-          AI labels (Qwen3-VL)
-        </label>
+        {!cloud && ( /* needs Ollama, which only runs on your own computer */
+          <label className="check">
+            <input type="checkbox" checked={options.use_llm} onChange={(e) => set("use_llm", e.target.checked)} />
+            AI labels (Qwen3-VL)
+          </label>
+        )}
         <label>
           Scale
           <select value={options.scale} onChange={(e) => set("scale", +e.target.value)}>

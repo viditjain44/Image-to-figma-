@@ -476,9 +476,7 @@ def _sticking_out(img: np.ndarray, card: np.ndarray, side: int) -> np.ndarray:
 
 
 def _local_cutout(img: np.ndarray, card: np.ndarray, margin: float) -> np.ndarray | None:
-    from rembg import remove
-
-    from .segment import _session
+    from .segment import _mask
 
     H, W = card.shape
     ys, xs = np.nonzero(card)
@@ -487,8 +485,7 @@ def _local_cutout(img: np.ndarray, card: np.ndarray, margin: float) -> np.ndarra
     cx0, cy0, cx1, cy1 = max(0, x0 - pad), max(0, y0 - pad), min(W, x1 + pad), min(H, y1 + pad)
     out = np.zeros((H, W), np.uint8)
     try:
-        crop_alpha = np.array(remove(Image.fromarray(img[cy0:cy1, cx0:cx1]), session=_session(),
-                                     only_mask=True, post_process_mask=True))
+        crop_alpha = _mask(Image.fromarray(img[cy0:cy1, cx0:cx1]), "isnet-general-use")
     except Exception as e:
         log.warning("Local cut-out failed: %s", e)
         return out

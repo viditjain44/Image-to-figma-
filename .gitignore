@@ -11,5 +11,10 @@ web/dist/
 # Generated / large
 outputs/
 models/
+cloud/weights/
 .DS_Store
 web/*.tsbuildinfo
+
+# Vercel
+.vercel
+.env*

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "fastapi",
+  "regions": ["bom1"],
+  "functions": {
+    "app.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{samples/**,outputs/**,models/**,figma-plugin/**,web/node_modules/**,web/src/**,cloud/lama.graph.onnx,.git/**,.venv/**,.vscode/**}"
+    }
+  }
+}

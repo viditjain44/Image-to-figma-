@@ -134,6 +134,11 @@ async function buildLayer(l, images) {
 let fitWidths = true;
 
 figma.ui.onmessage = async (msg) => {
+  if (msg.type === "settings?") {
+    figma.ui.postMessage({ type: "settings", settings: (await figma.clientStorage.getAsync("settings")) || {} });
+    return;
+  }
+  if (msg.type === "settings!") { await figma.clientStorage.setAsync("settings", msg.settings); return; }
   if (msg.type !== "import") return;
   const doc = msg.doc;
   fitWidths = msg.fitWidths !== false;

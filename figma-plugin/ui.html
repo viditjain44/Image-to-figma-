@@ -13,8 +13,20 @@
   .job { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #eee; }
   .job img { width: 36px; height: 36px; object-fit: cover; border-radius: 4px; }
   .job span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  details { margin: 0 0 10px; }
+  summary { cursor: pointer; color: #555; }
+  input[type=password], input[type=url] { width: 100%; box-sizing: border-box; padding: 5px; border: 1px solid #ccc; border-radius: 6px; font: inherit; }
   .fonts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 </style>
+
+<details id="server">
+  <summary>Server: <span id="where">this Mac</span></summary>
+  <div class="row"><label style="flex:1">Address (empty = this Mac)
+    <input type="url" id="url" placeholder="https://your-project.vercel.app"></label></div>
+  <div class="row"><label style="flex:1">Team password
+    <input type="password" id="password" autocomplete="off"></label></div>
+  <div class="row"><button class="secondary" id="connect">Connect</button><span id="connected"></span></div>
+</details>
 
 <div id="drop">Drop, paste (⌘V) or click to pick an image<input id="file" type="file" accept="image/*" hidden></div>
 <div class="row">
@@ -34,15 +46,89 @@
 <div id="jobs"></div>
 
 <script>
-const API = "http://localhost:8001";
+const LOCAL = "http://localhost:8001";
+const CHUNK = 4000000; // Vercel rejects requests over 4.5 MB
+let API = LOCAL, token = "";
+const cloud = () => API !== LOCAL;
 const $ = (id) => document.getElementById(id);
 const log = (m) => { $("log").textContent += m + "\n"; $("log").scrollTop = 1e9; };
 let picked = null;
 
-async function api(path, opts) {
-  const r = await fetch(API + path, opts);
-  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
-  return r.json();
+async function call(path, opts = {}) {
+  const r = await fetch(API + path, { ...opts, headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (r.ok) return r;
+  const text = await r.text();
+  if (r.status === 401) { $("server").open = true; throw new Error("Enter the team password under Server, then Connect."); }
+  let detail = text;
+  try { detail = JSON.parse(text).detail || text; } catch (e) { /* not JSON */ }
+  throw new Error(`${r.status} ${detail}`);
+}
+const api = async (path, opts) => (await call(path, opts)).json();
+const bytes = async (src) => new Uint8Array(await (await call(`/files/${src}`)).arrayBuffer());
+
+// ---------- which server: this Mac or a Vercel deployment. Only the session token is stored, not the password ----------
+function useServer(s) {
+  API = s.url || LOCAL; token = s.token || "";
+  $("url").value = s.url || "";
+  $("where").textContent = cloud() ? new URL(API).host : "this Mac";
+  $("llm").parentElement.style.display = cloud() ? "none" : ""; // AI labels need Ollama on the Mac
+}
+$("connect").onclick = async () => {
+  const typed = $("url").value.trim();
+  $("connected").textContent = "Connecting…";
+  try {
+    let url = "";
+    if (typed) {
+      const u = new URL(typed.includes("://") ? typed : `https://${typed}`);
+      if (u.protocol !== "https:" || !u.host.endsWith(".vercel.app")) throw new Error("Use the https://….vercel.app address");
+      url = u.origin;
+    }
+    useServer({ url });
+    if (url) {
+      const form = new FormData();
+      form.append("password", $("password").value);
+      const r = await fetch(API + "/login", { method: "POST", body: form });
+      if (!r.ok) throw new Error((await r.json()).detail || r.status);
+      token = (await r.json()).token;
+    }
+    parent.postMessage({ pluginMessage: { type: "settings!", settings: { url, token } } }, "*");
+    $("password").value = "";
+    $("connected").textContent = "Connected ✓";
+    refresh();
+  } catch (e) { $("connected").textContent = e.message || String(e); }
+};
+
+async function convertInCloud(options) {
+  const form = new FormData();
+  form.append("options", JSON.stringify(options));
+  form.append("name", picked.name);
+  if (picked.size <= CHUNK) form.append("image", picked, picked.name);
+  else {
+    const id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const chunks = Math.ceil(picked.size / CHUNK);
+    if (chunks > 10) throw new Error("This image is over 40 MB. Please export a smaller version.");
+    for (let n = 0; n < chunks; n++) {
+      log(`Uploading ${n + 1}/${chunks}…`);
+      await call(`/uploads/${id}/${n}`, { method: "PUT", body: picked.slice(n * CHUNK, (n + 1) * CHUNK) });
+    }
+    form.append("upload_id", id); form.append("chunks", chunks);
+  }
+  const reader = (await call("/convert/stream", { method: "POST", body: form })).body.getReader();
+  const text = new TextDecoder();
+  let rest = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    const lines = (rest + (value ? text.decode(value, { stream: true }) : "")).split("\n");
+    rest = lines.pop();
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const event = JSON.parse(line);
+      if (event.log) log(event.log);
+      if (event.error) throw new Error(event.error);
+      if (event.document) return event.document;
+    }
+    if (done) throw new Error("The server stopped before the conversion finished.");
+  }
 }
 
 function pick(file) {
@@ -70,6 +156,13 @@ $("go").onclick = async () => {
   form.append("options", JSON.stringify(options));
   $("go").disabled = true; $("log").textContent = "";
   try {
+    if (cloud()) {
+      $("status").textContent = "running";
+      await importDoc(await convertInCloud(options));
+      $("status").textContent = "done";
+      $("go").disabled = false; refresh();
+      return;
+    }
     const { job_id } = await api("/convert", { method: "POST", body: form });
     let seen = 0;
     while (true) {
@@ -80,7 +173,10 @@ $("go").onclick = async () => {
       if (job.status === "done") { await importDoc(job.document); break; }
       if (job.status === "error") { log("Error: " + job.error); break; }
     }
-  } catch (e) { log("Cannot reach the server. Is `uv run img-to-figma serve` running?\n" + e); }
+  } catch (e) {
+    $("status").textContent = "";
+    log(cloud() ? String(e.message || e) : "Cannot reach the server. Is `uv run img-to-figma serve` running?\n" + e);
+  }
   $("go").disabled = false; refresh();
 };
 
@@ -89,7 +185,7 @@ async function importDoc(doc) {
   for (const l of doc.layers)
     for (const src of [l.type === "image" ? l.src : "", l.icon_src || ""])
       if (src && !images[src])
-        images[src] = new Uint8Array(await (await fetch(`${API}/files/${src}`)).arrayBuffer());
+        images[src] = await bytes(src);
   parent.postMessage({ pluginMessage: { type: "import", doc, images, fitWidths: $("fit").checked } }, "*");
   log(`Importing ${doc.layers.length} layers…`);
 }
@@ -100,18 +196,22 @@ async function refresh() {
     $("jobs").innerHTML = jobs.length ? "" : "<i>None yet</i>";
     for (const j of jobs) {
       const row = document.createElement("div"); row.className = "job";
-      row.innerHTML = `<img src="${API}/files/${j.thumb}"><span title="${j.name}">${j.name} · ${j.layers} layers</span>`;
+      const img = document.createElement("img"), label = document.createElement("span");
+      label.title = j.name; label.textContent = `${j.name} · ${j.layers} layers`;
+      row.append(img, label);
+      bytes(j.thumb).then((b) => { img.src = URL.createObjectURL(new Blob([b], { type: "image/png" })); }).catch(() => {});
       const b = document.createElement("button"); b.className = "secondary"; b.textContent = "Import";
       b.onclick = async () => importDoc((await api(`/jobs/${j.job_id}`)).document);
       row.appendChild(b); $("jobs").appendChild(row);
     }
-  } catch (e) { $("jobs").textContent = "Server not running: uv run img-to-figma serve"; }
+  } catch (e) { $("jobs").textContent = cloud() ? String(e.message || e) : "Server not running: uv run img-to-figma serve"; }
 }
 
 onmessage = (e) => {
   const m = e.data.pluginMessage || {};
+  if (m.type === "settings") { useServer(m.settings); refresh(); }
   if (m.type === "imported") log("Imported ✓" + (m.missing.length ? ` (missing fonts: ${m.missing.join(", ")})` : ""));
   if (m.type === "error") log("Import failed: " + m.message);
 };
-refresh();
+parent.postMessage({ pluginMessage: { type: "settings?" } }, "*"); // the answer starts everything
 </script>

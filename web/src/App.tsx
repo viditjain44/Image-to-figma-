@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { api, fileUrl } from "./api";
+import { api, fileUrl, SignedOut } from "./api";
+import SignIn from "./components/SignIn";
 import Uploader from "./components/Uploader";
 import DesignPanel from "./editor/DesignPanel";
 import { renderDesign, saveBlob, type ImageFormat } from "./editor/exportImage";
@@ -38,26 +39,37 @@ export default function App() {
   const [saving, setSaving] = useState<"idle" | "saving" | "error">("idle");
   const [zoomMenu, setZoomMenu] = useState(false);
   const [refit, setRefit] = useState<{ widths: Record<string, number>; nonce: number } | null>(null);
+  const [cloud, setCloud] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
   const doc = state.doc;
+
+  /** Shows an error, or the sign-in screen when the session has run out. */
+  const fail = useCallback((e: unknown, prefix = "") => {
+    if (e instanceof SignedOut) setSignedOut(true);
+    else setError(prefix + (e instanceof Error ? e.message : String(e)));
+  }, []);
 
   const refreshJobs = useCallback(() => api.jobs().then(setJobs).catch(() => {}), []);
 
   // Keep checking the server, so starting it after the UI just works
   useEffect(() => {
     let wasOnline = false;
+    let id = 0;
     const check = () =>
       api.health()
-        .then(() => {
+        .then((h) => {
           setOnline(true);
+          setCloud(!!h.cloud);
+          if (h.cloud) clearInterval(id); // always up; polling would only use up the quota
           if (!wasOnline) {
             wasOnline = true;
-            api.defaults().then(setOptions).catch(() => {});
+            api.defaults().then(setOptions).catch((e) => { if (e instanceof SignedOut) setSignedOut(true); });
             refreshJobs();
           }
         })
         .catch(() => { wasOnline = false; setOnline(false); });
+    id = window.setInterval(check, 4000);
     check();
-    const id = setInterval(check, 4000);
     return () => clearInterval(id);
   }, [refreshJobs]);
 
@@ -79,12 +91,12 @@ export default function App() {
         if (j.status === "error") return;
         setTimeout(tick, 1000);
       } catch (e) {
-        if (!stop) setError(String(e));
+        if (!stop) fail(e);
       }
     };
     tick();
     return () => { stop = true; };
-  }, [jobId, refreshJobs]);
+  }, [jobId, refreshJobs, fail]);
 
   // Autosave a moment after the last edit (⌘S saves right away)
   const savingDoc = useRef(false);
@@ -99,16 +111,16 @@ export default function App() {
       setSaving("idle");
     } catch (e) {
       setSaving("error");
-      setError(`Could not save: ${e}`);
+      fail(e, "Could not save: ");
     } finally {
       savingDoc.current = false;
     }
-  }, [state.doc, state.version]);
+  }, [state.doc, state.version, fail]);
   useEffect(() => {
     if (!doc || state.version === state.savedVersion) return;
-    const t = setTimeout(saveNow, 1000);
+    const t = setTimeout(saveNow, cloud ? 4000 : 1000); // each cloud save is a billed upload
     return () => clearTimeout(t);
-  }, [doc, state.version, state.savedVersion, saveNow]);
+  }, [doc, state.version, state.savedVersion, saveNow, cloud]);
 
   // Paste a screenshot anywhere to convert it
   const convertRef = useRef<(f: File) => void>(() => {});
@@ -131,11 +143,29 @@ export default function App() {
 
   const convert = async (file: File) => {
     setError("");
+    if (cloud) {
+      setEditingId(null);
+      dispatch({ type: "close" });
+      setJobId(null);
+      const log: string[] = [];
+      const show = (status: Job["status"], error = "") =>
+        setJob({ id: "", status, name: file.name, log: [...log], document: null, error });
+      show("running");
+      try {
+        const done = await api.convertStream(file, options, (line) => { log.push(line); show("running"); });
+        setJob(null);
+        setJobId(done.job_id); // opens it like any saved conversion
+      } catch (e) {
+        show("error", e instanceof Error ? e.message : String(e));
+        if (e instanceof SignedOut) setSignedOut(true);
+      }
+      return;
+    }
     try {
       const { job_id } = await api.convert(file, options);
       open(job_id);
     } catch (e) {
-      setError(String(e));
+      fail(e);
     }
   };
 
@@ -242,6 +272,14 @@ export default function App() {
   const saveLabel = !doc ? "" : saving === "saving" ? "Saving…" : saving === "error" ? "Not saved"
     : state.version === state.savedVersion ? "Saved" : "Editing…";
 
+  if (signedOut) {
+    return <SignIn onDone={() => {
+      setSignedOut(false);
+      api.defaults().then(setOptions).catch(() => {});
+      refreshJobs();
+    }} />;
+  }
+
   return (
     <div className="app">
       <header className="topbar">
@@ -298,6 +336,11 @@ export default function App() {
               </div>
             </>
           )}
+          {cloud && (
+            <button className="chip" onClick={async () => { await api.signOut().catch(() => {}); location.reload(); }}>
+              Sign out
+            </button>
+          )}
           <span className={`dot ${online ? "ok" : online === false ? "bad" : ""}`}
             title={online ? "Server running" : "Server offline: uv run img-to-figma serve"} />
         </div>
@@ -315,7 +358,7 @@ export default function App() {
           )}
           {tab === "files" && (
             <>
-              <Uploader options={options} setOptions={setOptions} busy={busy} onConvert={convert} />
+              <Uploader cloud={cloud} options={options} setOptions={setOptions} busy={busy} onConvert={convert} />
               <section className="panel">
                 <h3>Recent</h3>
                 {online === false && <p className="muted small">Server offline. Run <code>uv run img-to-figma serve</code></p>}
@@ -340,7 +383,7 @@ export default function App() {
           <Workspace state={state} dispatch={dispatch} tool={tool} setTool={setTool} cam={cam} setCam={setCam}
             fitSignal={fitSignal} view={view} editingId={editingId} setEditingId={setEditingId} onDropFile={convert}
             refit={refit} />
-        ) : jobId ? (
+        ) : jobId || job ? (
           <div className="center-card">
             <h2>{job?.name ?? "…"}</h2>
             <p className="muted">{job?.status === "error" ? "Failed" : busy ? "Converting…" : "Loading…"}</p>

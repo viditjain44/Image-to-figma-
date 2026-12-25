@@ -12,7 +12,7 @@ import numpy as np
 from .. import config
 
 log = logging.getLogger(__name__)
-MAX_SIDE = 1024  # LaMa works best near its training size; bigger crops are scaled down then pasted back
+MAX_SIDE = config.LAMA_SIDE  # LaMa works best near its training size; bigger crops are scaled down then pasted back
 
 
 def download() -> None:
@@ -43,12 +43,19 @@ def _model():
 
 
 def _run_lama(img: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    import torch
-
     h, w = img.shape[:2]
     ph, pw = (8 - h % 8) % 8, (8 - w % 8) % 8
     img_p = np.pad(img, ((0, ph), (0, pw), (0, 0)), mode="reflect")
     mask_p = np.pad(mask, ((0, ph), (0, pw)), mode="reflect")
+    if config.CLOUD:  # the same model without torch (see cloud/export_lama.py)
+        from . import onnx_cpu
+
+        out = onnx_cpu.session(config.CLOUD_WEIGHTS / "lama.onnx").run(None, {
+            "image": img_p.transpose(2, 0, 1)[None].astype(np.float32) / 255,
+            "mask": (mask_p > 127)[None, None].astype(np.float32)})[0][0].transpose(1, 2, 0).clip(0, 1)
+        return (out[:h, :w] * 255).round().astype(np.uint8)
+    import torch
+
     dev = _device()
     t_img = (torch.from_numpy(img_p).permute(2, 0, 1)[None].float() / 255).to(dev)
     t_mask = (torch.from_numpy(mask_p)[None, None].float() > 127).float().to(dev)

@@ -6,9 +6,22 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from .. import config
 from ..schemas import Box
 
 log = logging.getLogger(__name__)
+
+
+def _mask(im: Image.Image, model: str) -> np.ndarray:
+    """Foreground mask (0-255) from "isnet-general-use" or "u2net"."""
+    if config.CLOUD:
+        from ..engines import matte
+
+        return matte.mask(im, model)
+    from rembg import remove
+
+    session = _session() if model == "isnet-general-use" else _session_u2net()
+    return np.array(remove(im, session=session, only_mask=True, post_process_mask=True))
 
 
 @lru_cache(maxsize=1)
@@ -29,8 +42,6 @@ def _refine(img: np.ndarray, alpha: np.ndarray) -> np.ndarray:
     """Second, close-up pass around the subject. The models shrink the whole picture to ~1024 px, so
     thin or white parts (pump heads, spray triggers, caps on a pale scene) get lost; on a crop they
     are seen at full size. Two models are combined because each misses different caps."""
-    from rembg import remove
-
     H, W = alpha.shape
     ys, xs = np.nonzero(alpha > 127)
     if not len(xs):
@@ -40,8 +51,8 @@ def _refine(img: np.ndarray, alpha: np.ndarray) -> np.ndarray:
     x0, y0, x1, y1 = max(0, x0 - m), max(0, y0 - m), min(W, x1 + m), min(H, y1 + m)
     crop = Image.fromarray(img[y0:y1, x0:x1])
     try:
-        a1 = np.array(remove(crop, session=_session(), only_mask=True, post_process_mask=True))
-        a2 = np.array(remove(crop, session=_session_u2net(), only_mask=True, post_process_mask=True))
+        a1 = _mask(crop, "isnet-general-use")
+        a2 = _mask(crop, "u2net")
     except Exception as e:
         log.warning("Close-up cut-out failed, keeping the first pass: %s", e)
         return alpha
@@ -65,10 +76,8 @@ def _refine(img: np.ndarray, alpha: np.ndarray) -> np.ndarray:
 
 def cutout(img: np.ndarray) -> tuple[np.ndarray, Box] | None:
     """Returns (RGBA crop, its box) or None when there is no clear subject."""
-    from rembg import remove
-
     H, W = img.shape[:2]
-    alpha = np.array(remove(Image.fromarray(img), session=_session(), only_mask=True, post_process_mask=True))
+    alpha = _mask(Image.fromarray(img), "isnet-general-use")
     solid = (alpha > 127).astype(np.uint8)
     n, labels, stats, _ = cv2.connectedComponentsWithStats(solid, connectivity=8)
     keep = [i for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] >= 0.01 * W * H]

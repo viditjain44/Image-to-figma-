@@ -184,3 +184,11 @@ svg.overlay .marquee { fill: rgb(13 153 255 / .08); stroke: var(--accent); strok
   aside.right { display: none; }
   .tb-center, .ref, .brand { display: none; }
 }
+
+/* ---------- sign-in (cloud version) ---------- */
+.signin { width: min(320px, calc(100vw - 32px)); margin: 24vh auto 0; display: grid; gap: 14px; }
+.signin h1 { font-size: 20px; margin: 0; }
+.signin label { display: grid; gap: 6px; }
+.signin input { width: 100%; box-sizing: border-box; padding: 9px 10px; font-size: 14px; }
+.signin button { padding: 9px 12px; }
+.signin-error { margin: 0; color: var(--danger, #d92d20); }

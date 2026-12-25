@@ -7,8 +7,8 @@
   "editorType": ["figma"],
   "documentAccess": "dynamic-page",
   "networkAccess": {
-    "allowedDomains": ["none"],
+    "allowedDomains": ["https://*.vercel.app"],
     "devAllowedDomains": ["http://localhost:8001", "http://127.0.0.1:8001"],
-    "reasoning": "Talks to the img-to-figma server running on this Mac."
+    "reasoning": "Talks to your img-to-figma server: on this Mac, or your own Vercel deployment."
   }
 }

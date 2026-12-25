@@ -1,0 +1,11 @@
+# Only used when deploying with the Vercel CLI (Git deploys follow .gitignore)
+.venv
+.git
+.vscode
+outputs
+models
+samples
+figma-plugin
+web/node_modules
+web/dist
+cloud/weights
